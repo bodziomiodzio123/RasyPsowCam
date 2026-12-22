@@ -7,6 +7,13 @@
     <style>
         body { margin: 0; background: #000; color: #fff; font-family: sans-serif; overflow: hidden; }
         video { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: cover; z-index: 1; }
+        #target-box {
+            position: fixed; top: 48%; left: 50%; transform: translate(-50%, -50%);
+            width: 68vw; max-width: 320px; height: 68vw; max-height: 320px;
+            border: 3px solid #00ff88; border-radius: 18px;
+            box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45);
+            z-index: 2; pointer-events: none; transition: border-color 0.2s ease;
+        }
         #hud {
             position: fixed; top: 14px; left: 12px; right: 12px; z-index: 3;
             background: rgba(0, 0, 0, 0.82); padding: 14px; border-radius: 12px;
@@ -33,6 +40,7 @@
 
 <button id="start-btn">Uruchom Kamerę (Rasy Psów)</button>
 <video id="camera" autoplay playsinline muted></video>
+<div id="target-box"></div>
 
 <div id="hud">
     <div id="status" style="color:#ffd700;font-size:13px;">Gotowy do startu</div>
@@ -49,8 +57,9 @@
     <input type="range" id="zoom-slider" min="1" max="8" step="0.1" value="1" style="width:92%;">
 </div>
 
+<canvas id="crop-canvas" width="224" height="224" style="display:none;"></canvas>
+
 <script>
-// Bezpieczne ładowanie bibliotek TensorFlow.js i MobileNet
 function loadScript(url) {
     return new Promise((resolve, reject) => {
         const s = document.createElement('script');
@@ -64,12 +73,14 @@ function loadScript(url) {
 let model = null;
 let videoTrack = null;
 const video = document.getElementById('camera');
+const canvas = document.getElementById('crop-canvas');
+const ctx = canvas.getContext('2d');
+const targetBox = document.getElementById('target-box');
 const statusEl = document.getElementById('status');
 const resultsEl = document.getElementById('results');
 const zoomSlider = document.getElementById('zoom-slider');
 const zoomVal = document.getElementById('zoom-val');
 
-// Słownik najpopularniejszych ras po polsku
 const BREED_PL = {
     "German shepherd": "Owczarek niemiecki",
     "golden retriever": "Golden retriever",
@@ -115,10 +126,10 @@ zoomSlider.addEventListener('input', (e) => setZoom(parseFloat(e.target.value)))
 document.getElementById('start-btn').addEventListener('click', async () => {
     document.getElementById('start-btn').style.display = 'none';
     document.getElementById('controls').style.display = 'block';
-    statusEl.textContent = "Uruchamianie kamery i ładowanie AI...";
+    statusEl.textContent = "Uruchamianie kamery...";
 
     const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } }
+        video: { facingMode: "environment", width: { ideal: 640 }, height: { ideal: 480 } }
     });
     video.srcObject = stream;
     videoTrack = stream.getVideoTracks()[0];
@@ -130,18 +141,32 @@ document.getElementById('start-btn').addEventListener('click', async () => {
         zoomSlider.step = caps.zoom.step || 0.1;
     }
 
+    statusEl.textContent = "Ładowanie lekkiego modelu AI...";
     await loadScript("https://cdn." + "jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js");
     await loadScript("https://cdn." + "jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js");
 
-    statusEl.textContent = "Pobieranie modelu ras psów...";
-    model = await mobilenet.load({ version: 2, alpha: 1.0 });
-    statusEl.textContent = "Skieruj kamerę na psa:";
+    model = await mobilenet.load({ version: 2, alpha: 0.50 });
+    statusEl.textContent = "Umieść psa w ramce:";
     classifyLoop();
 });
 
 async function classifyLoop() {
     if (model && video.readyState === video.HAVE_ENOUGH_DATA) {
-        const predictions = await model.classify(video, 3);
+        // Wycinamy kwadrat ze środka obrazu kamery (dopasowany do ramki)
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        const side = Math.floor(Math.min(vw, vh) * 0.68);
+        const sx = Math.floor((vw - side) / 2);
+        const sy = Math.floor((vh - side) / 2);
+        ctx.drawImage(video, sx, sy, side, side, 0, 0, 224, 224);
+
+        const predictions = await model.classify(canvas, 3);
+        if (predictions.length > 0 && predictions[0].probability >= 0.60) {
+            targetBox.style.borderColor = "#ffd700"; // Złota ramka przy pewności >= 60%
+        } else {
+            targetBox.style.borderColor = "#00ff88";
+        }
+
         resultsEl.innerHTML = predictions.map((p, idx) => {
             const name = translateBreed(p.className);
             const pct = Math.round(p.probability * 100);
@@ -149,8 +174,10 @@ async function classifyLoop() {
             return `<div class="${cls}"><span>${name}</span><span>${pct}%</span></div>`;
         }).join('');
     }
-    setTimeout(classifyLoop, 300);
+    setTimeout(classifyLoop, 250);
 }
 </script>
 </body>
+</html>
+
 </html>
