@@ -1,3 +1,27 @@
+
+Nazwa „Jaka to rasa pieska?” jest bardzo przyjazna i świetna pod kątem wyszukiwania w Google Play (użytkownicy często wpisują dokładnie takie pytanie).
+Aby utworzyć projekt Capacitor z tą nazwą, użyj w terminalu poniższej komendy inicjującej (w identyfikatorze paczki Java nie używamy polskich znaków ani spacji, ale wyświetlana nazwa pod ikoną w telefonie będzie zawierać pełne polskie znaki i znak zapytania):
+bash
+mkdir ~/JakaToRasaPieska && cd ~/JakaToRasaPieska
+npm init -y
+npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor-community/admob
+npx cap init "Jaka to rasa pieska?" "pl.jakatorasapieska.app" --web-dir www
+mkdir www
+Używaj kodu z rozwagą.
+
+Gdzie jeszcze warto ustawić tę nazwę przed publikacją:
+
+• W pliku www/index.html: Zmień <title>Rozpoznawanie Rasy Psa</title> na <title>Jaka to rasa pieska?</title>.
+• W pliku android/app/src/main/res/values/strings.xml: Po wygenerowaniu projektu (npx cap add android) upewnij się, że parametry app_name oraz title_activity_main mają wartość Jaka to rasa pieska? — dzięki temu dokładnie taki podpis pojawi się pod ikoną na ekranie głównym Androida.
+• W Google Play Console: W polu Nazwa aplikacji (limit 30 znaków) wpisz Jaka to rasa pieska? (mieści się idealnie — ma dokładnie 20 znaków).
+Czy chcesz, abym przygotował teraz gotowy, kompletny plik www/index.html dla aplikacji „Jaka to rasa pieska?” (z filtrowaniem samych psów, przesuniętym paskiem zoomu nad reklamę i gotowym kodem banera AdMob)?
+
+
+
+#############################
+
+
+
 Przejdź do głównej zawartości
 Ułatwienia dostępu – pomoc
 Boże Narodzenie 2026
