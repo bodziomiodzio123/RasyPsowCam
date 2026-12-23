@@ -82,31 +82,86 @@ const zoomSlider = document.getElementById('zoom-slider');
 const zoomVal = document.getElementById('zoom-val');
 
 const BREED_PL = {
-    "German shepherd": "Owczarek niemiecki",
+    "german shepherd": "Owczarek niemiecki",
     "golden retriever": "Golden retriever",
-    "Labrador retriever": "Labrador retriever",
-    "French bulldog": "Buldog francuski",
+    "labrador retriever": "Labrador retriever",
+    "french bulldog": "Buldog francuski",
     "beagle": "Beagle",
-    "Siberian husky": "Husky syberyjski",
-    "Yorkshire terrier": "Yorkshire terrier",
+    "siberian husky": "Husky syberyjski",
+    "yorkshire terrier": "Yorkshire terrier",
     "pug": "Mops",
     "boxer": "Bokser",
-    "Rottweiler": "Rottweiler",
-    "Doberman": "Doberman",
+    "rottweiler": "Rottweiler",
+    "doberman": "Doberman",
     "border collie": "Border collie",
-    "Chihuahua": "Chihuahua",
-    "Shih-Tzu": "Shih tzu",
-    "Bernese mountain dog": "Berneński pies pasterski",
+    "chihuahua": "Chihuahua",
+    "shih-tzu": "Shih tzu",
+    "bernese mountain dog": "Berneński pies pasterski",
     "cocker spaniel": "Cocker spaniel",
-    "Maltese dog": "Maltańczyk",
-    "Samoyed": "Samojed",
-    "dachshund": "Jamnik"
+    "maltese dog": "Maltańczyk",
+    "samoyed": "Samojed",
+    "dachshund": "Jamnik",
+    "pomeranian": "Szpic miniaturowy (Pomeranian)",
+    "dalmatian": "Dalmatyńczyk",
+    "chow": "Chow chow",
+    "great dane": "Dog niemiecki",
+    "saint bernard": "Bernardyn",
+    "newfoundland": "Nowofundland",
+    "alaskan malamute": "Alaskan malamute",
+    "jack russell": "Jack Russell terrier",
+    "staffordshire bullterrier": "Staffordshire bull terrier",
+    "american staffordshire terrier": "Amstaff",
+    "west highland white terrier": "West Highland White Terrier",
+    "miniature schnauzer": "Sznaucer miniaturowy",
+    "standard poodle": "Pudel",
+    "miniature poodle": "Pudel miniaturowy",
+    "toy poodle": "Pudel toy",
+    "basset": "Basset hound",
+    "weimaraner": "Wyżeł weimarski",
+    "vizsla": "Wyżeł węgierski",
+    "irish setter": "Seter irlandzki",
+    "english setter": "Seter angielski",
+    "whippet": "Whippet",
+    "italian greyhound": "Charcik włoski",
+    "basenji": "Basenji",
+    "leonberg": "Leonberger",
+    "great pyrenees": "Pirenejski pies górski",
+    "malinois": "Owczarek belgijski malinois",
+    "collie": "Owczarek szkocki collie",
+    "shetland sheepdog": "Owczarek szetlandzki",
+    "old english sheepdog": "Bobtail",
+    "corgi": "Welsh Corgi",
+    "pekinese": "Pekińczyk",
+    "papillon": "Papillon",
+    "boston bull": "Boston terrier"
 };
+
+// Słowa kluczowe obejmujące wszystkie ~120 ras psów ze zbioru ImageNet
+const DOG_KEYWORDS = [
+    "dog", "terrier", "retriever", "shepherd", "hound", "spaniel", "bulldog",
+    "poodle", "husky", "collie", "pug", "boxer", "beagle", "dachshund",
+    "rottweiler", "doberman", "samoyed", "malamute", "mastiff", "pinscher",
+    "schnauzer", "setter", "pointer", "chihuahua", "shih-tzu", "pekinese",
+    "papillon", "dalmatian", "chow", "basenji", "whippet", "greyhound",
+    "borzoi", "weimaraner", "vizsla", "komondor", "kuvasz", "schipperke",
+    "groenendael", "malinois", "briard", "kelpie", "pomeranian", "keeshond",
+    "leonberg", "newfoundland", "pyrenees", "saint bernard", "great dane",
+    "corgi", "boston bull", "lhasa", "tibetan", "affenpinscher", "brabancon",
+    "blenheim", "japanese spaniel", "mexican hairless", "dingo", "dhole"
+];
+
+function isDogClass(rawName) {
+    const low = rawName.toLowerCase();
+    // Wykluczamy fałszywe trafienia z ImageNet (np. "hotdog" czy "prairie dog")
+    if (low.includes("hotdog") || low.includes("hot dog") || low.includes("prairie")) return false;
+    return DOG_KEYWORDS.some(kw => low.includes(kw));
+}
 
 function translateBreed(rawName) {
     const first = rawName.split(',')[0].trim();
+    const low = rawName.toLowerCase();
     for (const [en, pl] of Object.entries(BREED_PL)) {
-        if (first.toLowerCase().includes(en.toLowerCase())) return pl;
+        if (low.includes(en)) return pl;
     }
     return first;
 }
@@ -141,18 +196,18 @@ document.getElementById('start-btn').addEventListener('click', async () => {
         zoomSlider.step = caps.zoom.step || 0.1;
     }
 
-    statusEl.textContent = "Ładowanie lekkiego modelu AI...";
+    statusEl.textContent = "Ładowanie modelu ras psów...";
     await loadScript("https://cdn." + "jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js");
     await loadScript("https://cdn." + "jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js");
 
-    model = await mobilenet.load({ version: 2, alpha: 0.50 });
+    // alpha: 1.0 daje znacznie wyższą celność ras niż 0.50, a nadal działa płynnie na telefonie
+    model = await mobilenet.load({ version: 2, alpha: 1.0 });
     statusEl.textContent = "Umieść psa w ramce:";
     classifyLoop();
 });
 
 async function classifyLoop() {
     if (model && video.readyState === video.HAVE_ENOUGH_DATA) {
-        // Wycinamy kwadrat ze środka obrazu kamery (dopasowany do ramki)
         const vw = video.videoWidth;
         const vh = video.videoHeight;
         const side = Math.floor(Math.min(vw, vh) * 0.68);
@@ -160,22 +215,35 @@ async function classifyLoop() {
         const sy = Math.floor((vh - side) / 2);
         ctx.drawImage(video, sx, sy, side, side, 0, 0, 224, 224);
 
-        const predictions = await model.classify(canvas, 3);
-        if (predictions.length > 0 && predictions[0].probability >= 0.60) {
-            targetBox.style.borderColor = "#ffd700"; // Złota ramka przy pewności >= 60%
-        } else {
-            targetBox.style.borderColor = "#00ff88";
-        }
+        // Pobieramy top 15 wyników z sieci i zostawiamy WYŁĄCZNIE psy (min. 10% pewności)
+        const rawPredictions = await model.classify(canvas, 15);
+        const dogPredictions = rawPredictions
+            .filter(p => isDogClass(p.className) && p.probability >= 0.10)
+            .slice(0, 3);
 
-        resultsEl.innerHTML = predictions.map((p, idx) => {
-            const name = translateBreed(p.className);
-            const pct = Math.round(p.probability * 100);
-            const cls = idx === 0 ? "breed-row top-match" : "breed-row";
-            return `<div class="${cls}"><span>${name}</span><span>${pct}%</span></div>`;
-        }).join('');
+        if (dogPredictions.length > 0) {
+            statusEl.textContent = "Wykryto psa:";
+            if (dogPredictions[0].probability >= 0.55) {
+                targetBox.style.borderColor = "#ffd700"; // Złota ramka przy pewności >= 55%
+            } else {
+                targetBox.style.borderColor = "#00ff88";
+            }
+
+            resultsEl.innerHTML = dogPredictions.map((p, idx) => {
+                const name = translateBreed(p.className);
+                const pct = Math.round(p.probability * 100);
+                const cls = idx === 0 ? "breed-row top-match" : "breed-row";
+                return `<div class="${cls}"><span>${name}</span><span>${pct}%</span></div>`;
+            }).join('');
+        } else {
+            statusEl.textContent = "Szukam psa w ramce...";
+            targetBox.style.borderColor = "#00ff88";
+            resultsEl.innerHTML = '<div style="color:#aaa;font-size:14px;margin-top:4px;">Brak psa w kadrze</div>';
+        }
     }
     setTimeout(classifyLoop, 250);
 }
+
 </script>
 </body>
 </html>
