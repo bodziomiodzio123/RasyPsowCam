@@ -3,39 +3,43 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-    <title>Jaka to rasa pieska? Rozpoznawanie Rasy Psa.</title>
+    <title>Jaka to rasa pieska?</title>
     <style>
         body { margin: 0; background: #000; color: #fff; font-family: sans-serif; overflow: hidden; }
-        video { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: cover; z-index: 1; cursor: pointer; }
+        video { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: cover; z-index: 1; }
         #target-box {
-            position: fixed; top: 48%; left: 50%; transform: translate(-50%, -50%);
-            width: 68vw; max-width: 320px; height: 68vw; max-height: 320px;
+            position: fixed; top: 46%; left: 50%; transform: translate(-50%, -50%);
+            width: 72vw; max-width: 330px; height: 72vw; max-height: 330px;
             border: 3px solid #00ff88; border-radius: 18px;
             box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45);
             z-index: 2; pointer-events: none; transition: border-color 0.2s ease;
         }
         #hud {
-            position: fixed; top: 14px; left: 12px; right: 12px; z-index: 3;
-            background: rgba(0, 0, 0, 0.82); padding: 14px; border-radius: 12px;
-            border: 1px solid #444; pointer-events: none;
+            position: fixed; top: 12px; left: 12px; right: 12px; z-index: 3;
+            background: rgba(0, 0, 0, 0.85); padding: 12px 14px; border-radius: 12px;
+            border: 1px solid #444;
         }
         .breed-row { display: flex; justify-content: space-between; margin-top: 6px; font-size: 16px; }
         .top-match { color: #00ff88; font-weight: bold; font-size: 19px; }
         #controls {
-            position: fixed; bottom: 16px; left: 12px; right: 12px; z-index: 3;
-            background: rgba(0, 0, 0, 0.85); padding: 12px; border-radius: 12px; text-align: center;
+            position: fixed; bottom: 14px; left: 12px; right: 12px; z-index: 3;
+            background: rgba(0, 0, 0, 0.88); padding: 12px; border-radius: 12px; text-align: center;
         }
-        .z-btn {
-            padding: 6px 14px; margin: 0 4px 8px; background: #333; color: #fff;
-            border: 1px solid #666; border-radius: 6px; font-weight: bold;
+        .btn {
+            padding: 8px 14px; margin: 4px; background: #222; color: #fff;
+            border: 1px solid #666; border-radius: 8px; font-weight: bold; font-size: 14px;
         }
+        .btn-green { background: #009944; border-color: #00cc55; }
         #start-btn {
             position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
-            z-index: 10; padding: 16px 28px; font-size: 18px; font-weight: bold;
+            z-index: 10; padding: 18px 28px; font-size: 18px; font-weight: bold;
             background: #009944; color: #fff; border: none; border-radius: 12px;
         }
-        #focus-hint {
-            font-size: 11px; color: #aaa; margin-top: 4px;
+        /* Podgląd tego, co dokładnie widzi AI */
+        #crop-canvas {
+            position: fixed; bottom: 125px; right: 14px; z-index: 4;
+            width: 84px; height: 84px; border: 2px solid #ffd700; border-radius: 8px;
+            background: #111;
         }
     </style>
 </head>
@@ -50,18 +54,20 @@
     <div id="results"></div>
 </div>
 
-<div id="controls" style="display:none;">
-    <div style="margin-bottom:6px;">
-        Zoom: <strong id="zoom-val">1.0x</strong>
-        <button class="z-btn" onclick="setZoom(1)">1x</button>
-        <button class="z-btn" onclick="setZoom(2)">2x</button>
-        <button class="z-btn" onclick="setZoom(4)">4x</button>
-    </div>
-    <input type="range" id="zoom-slider" min="1" max="8" step="0.1" value="1" style="width:92%;">
-    <div id="focus-hint">Dotknij ekranu, aby ponownie wyostrzyć</div>
-</div>
+<!-- Mini podgląd wycinka analizowanego przez AI -->
+<canvas id="crop-canvas" width="224" height="224"></canvas>
 
-<canvas id="crop-canvas" width="224" height="224" style="display:none;"></canvas>
+<div id="controls" style="display:none;">
+    <div>
+        <button class="btn" onclick="switchCamera()">Zmień obiektyw</button>
+        <button class="btn" onclick="triggerFocus()">Wyostrz</button>
+        <button class="btn btn-green" id="freeze-btn" onclick="toggleFreeze()">Zatrzymaj klatkę</button>
+    </div>
+    <div style="margin-top:8px;">
+        Zoom: <strong id="zoom-val">1.0x</strong>
+        <input type="range" id="zoom-slider" min="1" max="5" step="0.1" value="1" style="width:65%;vertical-align:middle;">
+    </div>
+</div>
 
 <script>
 function loadScript(url) {
@@ -69,14 +75,16 @@ function loadScript(url) {
         const s = document.createElement('script');
         s.src = url;
         s.onload = resolve;
-        s.onerror = () => reject(new Error("Nie udało się pobrać biblioteki: " + url));
+        s.onerror = () => reject(new Error("Błąd pobierania: " + url));
         document.head.appendChild(s);
     });
 }
 
 let model = null;
 let videoTrack = null;
-let predictionHistory = [];
+let backCameras = [];
+let currentCamIdx = 0;
+let isFrozen = false;
 
 const video = document.getElementById('camera');
 const canvas = document.getElementById('crop-canvas');
@@ -88,59 +96,25 @@ const zoomSlider = document.getElementById('zoom-slider');
 const zoomVal = document.getElementById('zoom-val');
 
 const BREED_PL = {
-    "german shepherd": "Owczarek niemiecki",
-    "golden retriever": "Golden retriever",
-    "labrador retriever": "Labrador retriever",
-    "french bulldog": "Buldog francuski",
-    "beagle": "Beagle",
-    "siberian husky": "Husky syberyjski",
-    "yorkshire terrier": "Yorkshire terrier",
-    "pug": "Mops",
-    "boxer": "Bokser",
-    "rottweiler": "Rottweiler",
-    "doberman": "Doberman",
-    "border collie": "Border collie",
-    "chihuahua": "Chihuahua",
-    "shih-tzu": "Shih tzu",
-    "bernese mountain dog": "Berneński pies pasterski",
-    "cocker spaniel": "Cocker spaniel",
-    "maltese dog": "Maltańczyk",
-    "samoyed": "Samojed",
-    "dachshund": "Jamnik",
-    "pomeranian": "Szpic miniaturowy (Pomeranian)",
-    "dalmatian": "Dalmatyńczyk",
-    "chow": "Chow chow",
-    "great dane": "Dog niemiecki",
-    "saint bernard": "Bernardyn",
-    "newfoundland": "Nowofundland",
-    "alaskan malamute": "Alaskan malamute",
-    "jack russell": "Jack Russell terrier",
+    "german shepherd": "Owczarek niemiecki", "golden retriever": "Golden retriever",
+    "labrador retriever": "Labrador retriever", "french bulldog": "Buldog francuski",
+    "beagle": "Beagle", "siberian husky": "Husky syberyjski",
+    "yorkshire terrier": "Yorkshire terrier", "pug": "Mops", "boxer": "Bokser",
+    "rottweiler": "Rottweiler", "doberman": "Doberman", "border collie": "Border collie",
+    "chihuahua": "Chihuahua", "shih-tzu": "Shih tzu", "cocker spaniel": "Cocker spaniel",
+    "maltese dog": "Maltańczyk", "samoyed": "Samojed", "dachshund": "Jamnik",
+    "pomeranian": "Pomeranian", "dalmatian": "Dalmatyńczyk", "chow": "Chow chow",
+    "great dane": "Dog niemiecki", "saint bernard": "Bernardyn", "newfoundland": "Nowofundland",
+    "alaskan malamute": "Alaskan malamute", "jack russell": "Jack Russell terrier",
     "staffordshire bullterrier": "Staffordshire bull terrier",
-    "american staffordshire terrier": "Amstaff",
-    "west highland white terrier": "West Highland White Terrier",
-    "miniature schnauzer": "Sznaucer miniaturowy",
-    "standard poodle": "Pudel",
-    "miniature poodle": "Pudel miniaturowy",
-    "toy poodle": "Pudel toy",
-    "basset": "Basset hound",
-    "weimaraner": "Wyżeł weimarski",
-    "vizsla": "Wyżeł węgierski",
-    "irish setter": "Seter irlandzki",
-    "english setter": "Seter angielski",
-    "whippet": "Whippet",
-    "italian greyhound": "Charcik włoski",
-    "basenji": "Basenji",
-    "leonberg": "Leonberger",
-    "great pyrenees": "Pirenejski pies górski",
-    "malinois": "Owczarek belgijski malinois",
-    "collie": "Owczarek szkocki collie",
-    "shetland sheepdog": "Owczarek szetlandzki",
-    "old english sheepdog": "Bobtail",
-    "corgi": "Welsh Corgi",
-    "pekinese": "Pekińczyk",
-    "papillon": "Papillon",
-    "boston bull": "Boston terrier"
+    "american staffordshire terrier": "Amstaff", "miniature schnauzer": "Sznaucer miniaturowy",
+    "standard poodle": "Pudel", "miniature poodle": "Pudel miniaturowy", "toy poodle": "Pudel toy",
+    "basset": "Basset hound", "weimaraner": "Wyżeł weimarski", "vizsla": "Wyżeł węgierski",
+    "whippet": "Whippet", "italian greyhound": "Charcik włoski", "basenji": "Basenji",
+    "malinois": "Owczarek belgijski malinois", "collie": "Owczarek szkocki collie",
+    "corgi": "Welsh Corgi", "pekinese": "Pekińczyk", "boston bull": "Boston terrier"
 };
+
 const DOG_KEYWORDS = [
     "dog", "terrier", "retriever", "shepherd", "hound", "spaniel", "bulldog",
     "poodle", "husky", "collie", "pug", "boxer", "beagle", "dachshund",
@@ -181,115 +155,116 @@ function setZoom(val) {
 
 zoomSlider.addEventListener('input', (e) => setZoom(parseFloat(e.target.value)));
 
-// Dotknięcie ekranu wymusza ponowne wyostrzenie (Tap to focus)
-video.addEventListener('click', async () => {
+async function triggerFocus() {
     if (!videoTrack || !videoTrack.getCapabilities) return;
     const caps = videoTrack.getCapabilities();
-    if (caps.focusMode && caps.focusMode.includes('continuous')) {
-        try {
+    try {
+        if (caps.focusMode) {
             if (caps.focusMode.includes('single-shot')) {
                 await videoTrack.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] });
             }
-            await videoTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
-            targetBox.style.borderColor = "#ffffff";
-            setTimeout(() => { targetBox.style.borderColor = "#00ff88"; }, 250);
-        } catch (e) {
-            console.log("Autofocus:", e);
+            if (caps.focusMode.includes('continuous')) {
+                await videoTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+            }
         }
+        targetBox.style.borderColor = "#ffffff";
+        setTimeout(() => { targetBox.style.borderColor = "#00ff88"; }, 300);
+    } catch (e) {
+        statusEl.textContent = "Ten obiektyw nie wspiera ręcznego ostrzenia";
     }
-});
+}
+
+function toggleFreeze() {
+    isFrozen = !isFrozen;
+    const btn = document.getElementById('freeze-btn');
+    if (isFrozen) {
+        video.pause();
+        btn.textContent = "Wznów podgląd";
+        btn.style.background = "#cc6600";
+    } else {
+        video.play();
+        btn.textContent = "Zatrzymaj klatkę";
+        btn.style.background = "#009944";
+    }
+}
+
+async function startCameraWithDevice(deviceId = null) {
+    if (videoTrack) videoTrack.stop();
+    const constraints = deviceId
+        ? { video: { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } } }
+        : { video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } } };
+
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    video.srcObject = stream;
+    videoTrack = stream.getVideoTracks()[0];
+
+    const caps = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
+    if (caps.zoom) {
+        zoomSlider.min = caps.zoom.min;
+        zoomSlider.max = Math.min(caps.zoom.max, 6);
+        zoomSlider.step = caps.zoom.step || 0.1;
+    }
+    if (caps.focusMode && caps.focusMode.includes('continuous')) {
+        await videoTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+    }
+}
+
+async function switchCamera() {
+    if (backCameras.length <= 1) {
+        statusEl.textContent = "Wykryto tylko jeden tylny obiektyw";
+        return;
+    }
+    currentCamIdx = (currentCamIdx + 1) % backCameras.length;
+    statusEl.textContent = `Przełączanie na obiektyw ${currentCamIdx + 1}/${backCameras.length}...`;
+    await startCameraWithDevice(backCameras[currentCamIdx].deviceId);
+}
 
 document.getElementById('start-btn').addEventListener('click', async () => {
     try {
         document.getElementById('start-btn').style.display = 'none';
         document.getElementById('controls').style.display = 'block';
-        statusEl.textContent = "Uruchamianie kamery HD...";
+        statusEl.textContent = "Uruchamianie kamery...";
 
-        const stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } }
-        });
-        video.srcObject = stream;
-        videoTrack = stream.getVideoTracks()[0];
+        await startCameraWithDevice();
 
-        const caps = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
-        if (caps.zoom) {
-            zoomSlider.min = caps.zoom.min;
-            zoomSlider.max = Math.min(caps.zoom.max, 8);
-            zoomSlider.step = caps.zoom.step || 0.1;
-        }
+        // Pobieramy listę wszystkich tylnych obiektywów (często główny to 0 lub ostatni)
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        backCameras = devices.filter(d => d.kind === 'videoinput' && !d.label.toLowerCase().includes('front'));
 
-        // Wymuszenie ciągłego autofocusu i ekspozycji
-        const advancedConstraints = {};
-        if (caps.focusMode && caps.focusMode.includes('continuous')) {
-            advancedConstraints.focusMode = 'continuous';
-        }
-        if (caps.exposureMode && caps.exposureMode.includes('continuous')) {
-            advancedConstraints.exposureMode = 'continuous';
-        }
-        if (Object.keys(advancedConstraints).length > 0) {
-            await videoTrack.applyConstraints({ advanced: [advancedConstraints] });
-        }
-
-        statusEl.textContent = "Ładowanie modelu ras psów (ok. 14 MB)...";
+        statusEl.textContent = "Ładowanie modelu ras psów...";
         await loadScript("https://cdn." + "jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js");
         await loadScript("https://cdn." + "jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js");
 
         model = await mobilenet.load({ version: 2, alpha: 1.0 });
-        statusEl.textContent = "Umieść psa w ramce:";
+        statusEl.textContent = "Gotowe! Sprawdź żółty podgląd w rogu.";
         classifyLoop();
     } catch (err) {
         statusEl.style.color = "#ff5555";
         statusEl.textContent = "Błąd: " + err.message;
-        console.error(err);
     }
 });
 
 async function classifyLoop() {
-    if (model && video.readyState === video.HAVE_ENOUGH_DATA) {
+    if (model && video.readyState >= 2) {
         const vw = video.videoWidth;
         const vh = video.videoHeight;
-        const side = Math.floor(Math.min(vw, vh) * 0.80);
+        // Wycinamy 75% krótszego boku ze środka strumienia
+        const side = Math.floor(Math.min(vw, vh) * 0.75);
         const sx = Math.floor((vw - side) / 2);
         const sy = Math.floor((vh - side) / 2);
 
-        // Wysoka jakość skalowania + lekki kontrast ułatwiający AI rozpoznanie sierści
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
-        ctx.filter = 'contrast(1.15) saturate(1.1)';
         ctx.drawImage(video, sx, sy, side, side, 0, 0, 224, 224);
-        ctx.filter = 'none';
 
         const rawPredictions = await model.classify(canvas, 15);
-        
-        // Historia z ostatnich 4 klatek stabilizuje wynik
-        predictionHistory.push(rawPredictions);
-        if (predictionHistory.length > 4) predictionHistory.shift();
+        const allDogs = rawPredictions.filter(p => isDogClass(p.className) && p.probability >= 0.015);
+        const totalDogProb = allDogs.reduce((sum, p) => sum + p.probability, 0);
+        const topDogs = allDogs.slice(0, 3);
 
-        const scoreMap = {};
-        predictionHistory.forEach(frame => {
-            frame.forEach(p => {
-                if (isDogClass(p.className)) {
-                    scoreMap[p.className] = (scoreMap[p.className] || 0) + p.probability;
-                }
-            });
-        });
-
-        const framesCount = predictionHistory.length;
-        const averagedDogs = Object.entries(scoreMap)
-            .map(([className, totalScore]) => ({
-                className,
-                probability: totalScore / framesCount
-            }))
-            .filter(p => p.probability >= 0.02)
-            .sort((a, b) => b.probability - a.probability);
-
-        const totalDogProb = averagedDogs.reduce((sum, p) => sum + p.probability, 0);
-        const topDogs = averagedDogs.slice(0, 3);
-
-        if (topDogs.length > 0 && totalDogProb >= 0.10) {
-            statusEl.textContent = `Wykryto psa (pewność: ${Math.min(100, Math.round(totalDogProb * 100))}%):`;
+        if (topDogs.length > 0 && totalDogProb >= 0.08) {
+            statusEl.textContent = `Wykryto psa (${Math.min(100, Math.round(totalDogProb * 100))}%):`;
             targetBox.style.borderColor = topDogs[0].probability >= 0.40 ? "#ffd700" : "#00ff88";
-
             resultsEl.innerHTML = topDogs.map((p, idx) => {
                 const name = translateBreed(p.className);
                 const pct = Math.round(p.probability * 100);
@@ -297,18 +272,15 @@ async function classifyLoop() {
                 return `<div class="${cls}"><span>${name}</span><span>${pct}%</span></div>`;
             }).join('');
         } else {
-            statusEl.textContent = "Szukam psa w ramce...";
+            statusEl.textContent = "Szukam psa...";
             targetBox.style.borderColor = "#00ff88";
             const topRaw = rawPredictions[0];
-            const debugInfo = topRaw 
-                ? `AI widzi: ${topRaw.className.split(',')[0]} (${Math.round(topRaw.probability * 100)}%)` 
-                : "Brak danych";
-            resultsEl.innerHTML = `<div style="color:#aaa;font-size:13px;margin-top:4px;">Brak psa (${debugInfo})</div>`;
+            const debug = topRaw ? `${topRaw.className.split(',')[0]} (${Math.round(topRaw.probability * 100)}%)` : "";
+            resultsEl.innerHTML = `<div style="color:#aaa;font-size:13px;margin-top:4px;">AI widzi: ${debug}</div>`;
         }
     }
-    setTimeout(classifyLoop, 250);
+    setTimeout(classifyLoop, 300);
 }
 </script>
 </body>
 </html>
-
