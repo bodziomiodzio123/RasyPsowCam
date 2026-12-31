@@ -213,19 +213,21 @@ async function classifyLoop() {
     if (model && video.readyState === video.HAVE_ENOUGH_DATA) {
         const vw = video.videoWidth;
         const vh = video.videoHeight;
-        const side = Math.floor(Math.min(vw, vh) * 0.65);
+        // Zwiększamy obszar analizy do 85% krótszego boku, aby objąć całego psa
+        const side = Math.floor(Math.min(vw, vh) * 0.85);
         const sx = Math.floor((vw - side) / 2);
         const sy = Math.floor((vh - side) / 2);
         ctx.drawImage(video, sx, sy, side, side, 0, 0, 224, 224);
 
         const rawPredictions = await model.classify(canvas, 15);
-        const allDogs = rawPredictions.filter(p => isDogClass(p.className) && p.probability >= 0.02);
+        const allDogs = rawPredictions.filter(p => isDogClass(p.className) && p.probability >= 0.01);
         const totalDogProb = allDogs.reduce((sum, p) => sum + p.probability, 0);
         const topDogs = allDogs.slice(0, 3);
 
-        if (topDogs.length > 0 && totalDogProb >= 0.15) {
+        // Obniżony próg łączny do 8%, żeby łatwiej łapał psy w trudnym oświetleniu lub kundelki
+        if (topDogs.length > 0 && totalDogProb >= 0.08) {
             statusEl.textContent = `Wykryto psa (pewność: ${Math.min(100, Math.round(totalDogProb * 100))}%):`;
-            targetBox.style.borderColor = topDogs[0].probability >= 0.45 ? "#ffd700" : "#00ff88";
+            targetBox.style.borderColor = topDogs[0].probability >= 0.40 ? "#ffd700" : "#00ff88";
 
             resultsEl.innerHTML = topDogs.map((p, idx) => {
                 const name = translateBreed(p.className);
@@ -236,11 +238,17 @@ async function classifyLoop() {
         } else {
             statusEl.textContent = "Szukam psa w ramce...";
             targetBox.style.borderColor = "#00ff88";
-            resultsEl.innerHTML = '<div style="color:#aaa;font-size:14px;margin-top:4px;">Brak psa w kadrze</div>';
+            // Diagnostyka: pokazuje co dokładnie widzi teraz AI
+            const topRaw = rawPredictions[0];
+            const debugInfo = topRaw 
+                ? `AI widzi: ${topRaw.className.split(',')[0]} (${Math.round(topRaw.probability * 100)}%)` 
+                : "Brak danych";
+            resultsEl.innerHTML = `<div style="color:#aaa;font-size:13px;margin-top:4px;">Brak psa (${debugInfo})</div>`;
         }
     }
     setTimeout(classifyLoop, 250);
 }
+
 </script>
 </body>
 </html>
