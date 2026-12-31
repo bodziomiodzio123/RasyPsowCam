@@ -26,19 +26,19 @@
             background: rgba(0, 0, 0, 0.88); padding: 12px; border-radius: 12px; text-align: center;
         }
         .btn {
-            padding: 8px 14px; margin: 4px; background: #222; color: #fff;
-            border: 1px solid #666; border-radius: 8px; font-weight: bold; font-size: 14px;
+            padding: 8px 12px; margin: 3px; background: #222; color: #fff;
+            border: 1px solid #666; border-radius: 8px; font-weight: bold; font-size: 13px;
         }
         .btn-green { background: #009944; border-color: #00cc55; }
+        .btn-blue { background: #0066cc; border-color: #3399ff; }
         #start-btn {
             position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
             z-index: 10; padding: 18px 28px; font-size: 18px; font-weight: bold;
             background: #009944; color: #fff; border: none; border-radius: 12px;
         }
-        /* Podgląd tego, co dokładnie widzi AI */
         #crop-canvas {
-            position: fixed; bottom: 125px; right: 14px; z-index: 4;
-            width: 84px; height: 84px; border: 2px solid #ffd700; border-radius: 8px;
+            position: fixed; bottom: 130px; right: 14px; z-index: 4;
+            width: 80px; height: 80px; border: 2px solid #ffd700; border-radius: 8px;
             background: #111;
         }
     </style>
@@ -54,21 +54,20 @@
     <div id="results"></div>
 </div>
 
-<!-- Mini podgląd wycinka analizowanego przez AI -->
 <canvas id="crop-canvas" width="224" height="224"></canvas>
 
 <div id="controls" style="display:none;">
     <div>
-        <button class="btn" onclick="switchCamera()">Zmień obiektyw</button>
+        <button class="btn" onclick="switchCamera()">Obiektyw</button>
         <button class="btn" onclick="triggerFocus()">Wyostrz</button>
-        <button class="btn btn-green" id="freeze-btn" onclick="toggleFreeze()">Zatrzymaj klatkę</button>
+        <button class="btn btn-blue" id="voice-btn" onclick="toggleVoice()">Głos: WŁ</button>
+        <button class="btn btn-green" id="freeze-btn" onclick="toggleFreeze()">Zatrzymaj</button>
     </div>
     <div style="margin-top:8px;">
         Zoom: <strong id="zoom-val">1.0x</strong>
         <input type="range" id="zoom-slider" min="1" max="5" step="0.1" value="1" style="width:65%;vertical-align:middle;">
     </div>
 </div>
-
 <script>
 function loadScript(url) {
     return new Promise((resolve, reject) => {
@@ -85,6 +84,10 @@ let videoTrack = null;
 let backCameras = [];
 let currentCamIdx = 0;
 let isFrozen = false;
+
+let voiceEnabled = true;
+let lastSpokenBreed = "";
+let lastSpokenTime = 0;
 
 const video = document.getElementById('camera');
 const canvas = document.getElementById('crop-canvas');
@@ -143,6 +146,35 @@ function translateBreed(rawName) {
     return first;
 }
 
+function speakBreed(breedName, force = false) {
+    if (!voiceEnabled || !('speechSynthesis' in window)) return;
+    const now = Date.now();
+    if (!force && breedName === lastSpokenBreed && (now - lastSpokenTime) < 10000) return;
+    if (window.speechSynthesis.speaking && !force) return;
+
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(`To jest ${breedName}`);
+    utterance.lang = 'pl-PL';
+    utterance.rate = 1.0;
+    window.speechSynthesis.speak(utterance);
+
+    lastSpokenBreed = breedName;
+    lastSpokenTime = now;
+}
+
+function toggleVoice() {
+    voiceEnabled = !voiceEnabled;
+    const btn = document.getElementById('voice-btn');
+    if (voiceEnabled) {
+        btn.textContent = "Głos: WŁ";
+        btn.className = "btn btn-blue";
+        lastSpokenTime = 0;
+    } else {
+        btn.textContent = "Głos: WYŁ";
+        btn.className = "btn";
+        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    }
+}
 function setZoom(val) {
     if (!videoTrack || !videoTrack.getCapabilities) return;
     const caps = videoTrack.getCapabilities();
@@ -179,11 +211,12 @@ function toggleFreeze() {
     const btn = document.getElementById('freeze-btn');
     if (isFrozen) {
         video.pause();
-        btn.textContent = "Wznów podgląd";
+        btn.textContent = "Wznów";
         btn.style.background = "#cc6600";
+        if (lastSpokenBreed) speakBreed(lastSpokenBreed, true);
     } else {
         video.play();
-        btn.textContent = "Zatrzymaj klatkę";
+        btn.textContent = "Zatrzymaj";
         btn.style.background = "#009944";
     }
 }
@@ -215,19 +248,23 @@ async function switchCamera() {
         return;
     }
     currentCamIdx = (currentCamIdx + 1) % backCameras.length;
-    statusEl.textContent = `Przełączanie na obiektyw ${currentCamIdx + 1}/${backCameras.length}...`;
+    statusEl.textContent = `Obiektyw ${currentCamIdx + 1}/${backCameras.length}...`;
     await startCameraWithDevice(backCameras[currentCamIdx].deviceId);
 }
 
 document.getElementById('start-btn').addEventListener('click', async () => {
     try {
+        if ('speechSynthesis' in window) {
+            const warmUp = new SpeechSynthesisUtterance("");
+            window.speechSynthesis.speak(warmUp);
+        }
+
         document.getElementById('start-btn').style.display = 'none';
         document.getElementById('controls').style.display = 'block';
         statusEl.textContent = "Uruchamianie kamery...";
 
         await startCameraWithDevice();
 
-        // Pobieramy listę wszystkich tylnych obiektywów (często główny to 0 lub ostatni)
         const devices = await navigator.mediaDevices.enumerateDevices();
         backCameras = devices.filter(d => d.kind === 'videoinput' && !d.label.toLowerCase().includes('front'));
 
@@ -236,7 +273,7 @@ document.getElementById('start-btn').addEventListener('click', async () => {
         await loadScript("https://cdn." + "jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js");
 
         model = await mobilenet.load({ version: 2, alpha: 1.0 });
-        statusEl.textContent = "Gotowe! Sprawdź żółty podgląd w rogu.";
+        statusEl.textContent = "Gotowe! Skieruj kamerę na psa.";
         classifyLoop();
     } catch (err) {
         statusEl.style.color = "#ff5555";
@@ -248,7 +285,6 @@ async function classifyLoop() {
     if (model && video.readyState >= 2) {
         const vw = video.videoWidth;
         const vh = video.videoHeight;
-        // Wycinamy 75% krótszego boku ze środka strumienia
         const side = Math.floor(Math.min(vw, vh) * 0.75);
         const sx = Math.floor((vw - side) / 2);
         const sy = Math.floor((vh - side) / 2);
@@ -262,9 +298,15 @@ async function classifyLoop() {
         const totalDogProb = allDogs.reduce((sum, p) => sum + p.probability, 0);
         const topDogs = allDogs.slice(0, 3);
 
-        if (topDogs.length > 0 && totalDogProb >= 0.08) {
+        if (topDogs.length > 0 && totalDogProb >= 0.12) {
+            const topBreedName = translateBreed(topDogs[0].className);
             statusEl.textContent = `Wykryto psa (${Math.min(100, Math.round(totalDogProb * 100))}%):`;
             targetBox.style.borderColor = topDogs[0].probability >= 0.40 ? "#ffd700" : "#00ff88";
+
+            if (totalDogProb >= 0.22) {
+                speakBreed(topBreedName);
+            }
+
             resultsEl.innerHTML = topDogs.map((p, idx) => {
                 const name = translateBreed(p.className);
                 const pct = Math.round(p.probability * 100);
