@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-    <title>Jaka to rasa pieska? Rozpoznawanie Rasy Psa. </title>
+    <title>Jaka to rasa pieska? Rozpoznawanie Rasy Psa.</title>
     <style>
         body { margin: 0; background: #000; color: #fff; font-family: sans-serif; overflow: hidden; }
         video { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: cover; z-index: 1; }
@@ -65,7 +65,7 @@ function loadScript(url) {
         const s = document.createElement('script');
         s.src = url;
         s.onload = resolve;
-        s.onerror = reject;
+        s.onerror = () => reject(new Error("Nie udało się pobrać biblioteki: " + url));
         document.head.appendChild(s);
     });
 }
@@ -135,8 +135,6 @@ const BREED_PL = {
     "papillon": "Papillon",
     "boston bull": "Boston terrier"
 };
-
-// Słowa kluczowe obejmujące wszystkie ~120 ras psów ze zbioru ImageNet
 const DOG_KEYWORDS = [
     "dog", "terrier", "retriever", "shepherd", "hound", "spaniel", "bulldog",
     "poodle", "husky", "collie", "pug", "boxer", "beagle", "dachshund",
@@ -152,7 +150,6 @@ const DOG_KEYWORDS = [
 
 function isDogClass(rawName) {
     const low = rawName.toLowerCase();
-    // Wykluczamy fałszywe trafienia z ImageNet (np. "hotdog" czy "prairie dog")
     if (low.includes("hotdog") || low.includes("hot dog") || low.includes("prairie")) return false;
     return DOG_KEYWORDS.some(kw => low.includes(kw));
 }
@@ -167,7 +164,7 @@ function translateBreed(rawName) {
 }
 
 function setZoom(val) {
-    if (!videoTrack) return;
+    if (!videoTrack || !videoTrack.getCapabilities) return;
     const caps = videoTrack.getCapabilities();
     if (!caps.zoom) return;
     const clamped = Math.min(Math.max(val, caps.zoom.min), caps.zoom.max);
@@ -179,57 +176,58 @@ function setZoom(val) {
 zoomSlider.addEventListener('input', (e) => setZoom(parseFloat(e.target.value)));
 
 document.getElementById('start-btn').addEventListener('click', async () => {
-    document.getElementById('start-btn').style.display = 'none';
-    document.getElementById('controls').style.display = 'block';
-    statusEl.textContent = "Uruchamianie kamery...";
+    try {
+        document.getElementById('start-btn').style.display = 'none';
+        document.getElementById('controls').style.display = 'block';
+        statusEl.textContent = "Uruchamianie kamery...";
 
-    const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment", width: { ideal: 640 }, height: { ideal: 480 } }
-    });
-    video.srcObject = stream;
-    videoTrack = stream.getVideoTracks()[0];
+        const stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "environment", width: { ideal: 640 }, height: { ideal: 480 } }
+        });
+        video.srcObject = stream;
+        videoTrack = stream.getVideoTracks()[0];
 
-    const caps = videoTrack.getCapabilities();
-    if (caps.zoom) {
-        zoomSlider.min = caps.zoom.min;
-        zoomSlider.max = Math.min(caps.zoom.max, 8);
-        zoomSlider.step = caps.zoom.step || 0.1;
+        const caps = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
+        if (caps.zoom) {
+            zoomSlider.min = caps.zoom.min;
+            zoomSlider.max = Math.min(caps.zoom.max, 8);
+            zoomSlider.step = caps.zoom.step || 0.1;
+        }
+
+        statusEl.textContent = "Ładowanie modelu ras psów (ok. 14 MB)...";
+        await loadScript("https://cdn." + "jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js");
+        await loadScript("https://cdn." + "jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js");
+
+
+        model = await mobilenet.load({ version: 2, alpha: 1.0 });
+        statusEl.textContent = "Umieść psa w ramce:";
+        classifyLoop();
+    } catch (err) {
+        statusEl.style.color = "#ff5555";
+        statusEl.textContent = "Błąd: " + err.message;
+        console.error(err);
     }
-
-    statusEl.textContent = "Ładowanie modelu ras psów...";
-    await loadScript("https://cdn." + "jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js");
-    await loadScript("https://cdn." + "jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js");
-
-    // alpha: 1.0 daje znacznie wyższą celność ras niż 0.50, a nadal działa płynnie na telefonie
-    model = await mobilenet.load({ version: 2, alpha: 1.0 });
-    statusEl.textContent = "Umieść psa w ramce:";
-    classifyLoop();
 });
 
 async function classifyLoop() {
     if (model && video.readyState === video.HAVE_ENOUGH_DATA) {
         const vw = video.videoWidth;
         const vh = video.videoHeight;
-        const side = Math.floor(Math.min(vw, vh) * 0.68);
+        const side = Math.floor(Math.min(vw, vh) * 0.65);
         const sx = Math.floor((vw - side) / 2);
         const sy = Math.floor((vh - side) / 2);
         ctx.drawImage(video, sx, sy, side, side, 0, 0, 224, 224);
 
-        // Pobieramy top 15 wyników z sieci i zostawiamy WYŁĄCZNIE psy (min. 10% pewności)
         const rawPredictions = await model.classify(canvas, 15);
-        const dogPredictions = rawPredictions
-            .filter(p => isDogClass(p.className) && p.probability >= 0.10)
-            .slice(0, 3);
+        const allDogs = rawPredictions.filter(p => isDogClass(p.className) && p.probability >= 0.02);
+        const totalDogProb = allDogs.reduce((sum, p) => sum + p.probability, 0);
+        const topDogs = allDogs.slice(0, 3);
 
-        if (dogPredictions.length > 0) {
-            statusEl.textContent = "Wykryto psa:";
-            if (dogPredictions[0].probability >= 0.55) {
-                targetBox.style.borderColor = "#ffd700"; // Złota ramka przy pewności >= 55%
-            } else {
-                targetBox.style.borderColor = "#00ff88";
-            }
+        if (topDogs.length > 0 && totalDogProb >= 0.15) {
+            statusEl.textContent = `Wykryto psa (pewność: ${Math.min(100, Math.round(totalDogProb * 100))}%):`;
+            targetBox.style.borderColor = topDogs[0].probability >= 0.45 ? "#ffd700" : "#00ff88";
 
-            resultsEl.innerHTML = dogPredictions.map((p, idx) => {
+            resultsEl.innerHTML = topDogs.map((p, idx) => {
                 const name = translateBreed(p.className);
                 const pct = Math.round(p.probability * 100);
                 const cls = idx === 0 ? "breed-row top-match" : "breed-row";
@@ -243,9 +241,6 @@ async function classifyLoop() {
     }
     setTimeout(classifyLoop, 250);
 }
-
 </script>
 </body>
-</html>
-
 </html>
